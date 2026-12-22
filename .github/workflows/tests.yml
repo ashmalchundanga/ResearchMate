@@ -33,5 +33,6 @@ jobs:
 
       - name: Check application imports
         run: python -c "import app; print('ResearchMate backend imported successfully')"
+        
       - name: Run automated tests
         run: python -m unittest discover -s tests -v
