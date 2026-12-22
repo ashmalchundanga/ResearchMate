@@ -12,10 +12,12 @@ from app import (
 )
 
 
-class ResearchMateTests(unittest.TestCase):
+class TestResearchMate(unittest.TestCase):
 
     def test_tokenize(self):
-        result = tokenize("Inflammation activates immune cells")
+        result = tokenize(
+            "Inflammation activates immune cells"
+        )
 
         self.assertIn("inflammation", result)
         self.assertIn("immune", result)
@@ -25,7 +27,10 @@ class ResearchMateTests(unittest.TestCase):
         pages = [
             {
                 "page": 1,
-                "text": "Scientific research studies inflammation and immune responses. " * 30
+                "text": (
+                    "Scientific research studies inflammation "
+                    "and immune responses. "
+                ) * 40
             }
         ]
 
@@ -37,22 +42,24 @@ class ResearchMateTests(unittest.TestCase):
 
         self.assertGreater(len(chunks), 1)
         self.assertEqual(chunks[0]["page"], 1)
+        self.assertIn("text", chunks[0])
 
     def test_retrieve_pages(self):
         pages = [
             {
                 "page": 1,
                 "text": (
-                    "Inflammation activates macrophages and increases "
-                    "cytokine production during immune responses. "
-                ) * 5
+                    "Inflammation activates macrophages and "
+                    "increases cytokine production during "
+                    "immune responses. "
+                ) * 10
             },
             {
                 "page": 2,
                 "text": (
-                    "Photosynthesis converts light energy into chemical "
-                    "energy in plants. "
-                ) * 5
+                    "Photosynthesis converts light energy "
+                    "into chemical energy in plants. "
+                ) * 10
             }
         ]
 
@@ -66,15 +73,21 @@ class ResearchMateTests(unittest.TestCase):
 
     def test_extract_pdf(self):
         with tempfile.TemporaryDirectory() as temp_dir:
+
             pdf_path = Path(temp_dir) / "test.pdf"
 
             doc = fitz.open()
             page = doc.new_page()
 
-            page.insert_textbox(
-                fitz.Rect(50, 50, 550, 750),
-                "Scientific research examines inflammation, immune responses, "
-                "macrophage activation and cytokine production. " * 5
+            text = (
+                "Scientific research examines inflammation, "
+                "immune responses, macrophage activation, "
+                "and cytokine production. "
+            ) * 5
+
+            page.insert_text(
+                (50, 100),
+                text
             )
 
             doc.save(pdf_path)
@@ -84,10 +97,14 @@ class ResearchMateTests(unittest.TestCase):
 
             self.assertEqual(page_count, 1)
             self.assertGreater(len(pages), 0)
-            self.assertIn("inflammation", pages[0]["text"].lower())
+            self.assertIn(
+                "inflammation",
+                pages[0]["text"].lower()
+            )
 
     def test_empty_pdf_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:
+
             pdf_path = Path(temp_dir) / "empty.pdf"
 
             doc = fitz.open()
