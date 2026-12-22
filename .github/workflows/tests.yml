@@ -43,4 +43,4 @@ jobs:
           find . -maxdepth 5 -type f -name "__init__.py" -print
 
       - name: Run automated tests
-        run: python tests/test_app.py -v
+        run: python researchmate-v2/tests/test_app.py -v
