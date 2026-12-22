@@ -1,8 +1,12 @@
 import unittest
 import tempfile
+import sys
 from pathlib import Path
 
 import fitz
+
+# Add the application directory to Python's import path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app import (
     tokenize,
