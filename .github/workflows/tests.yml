@@ -1,11 +1,12 @@
-```yaml
 name: ResearchMate CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   test:
@@ -43,4 +44,3 @@ jobs:
 
       - name: Run automated tests
         run: python tests/test_app.py -v
-```
