@@ -36,11 +36,11 @@ jobs:
       - name: Check backend import
         run: python -c "import app; print('Backend import successful')"
 
-      - name: Check test folder
-        run: |
+     - name: Locate test files
+       run: |
           pwd
-          ls -la
-          ls -la tests
+          find . -maxdepth 5 -type f -name "test_app.py" -print
+          find . -maxdepth 5 -type f -name "__init__.py" -print
 
       - name: Run automated tests
         run: python tests/test_app.py -v
