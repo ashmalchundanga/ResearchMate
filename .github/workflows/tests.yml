@@ -43,4 +43,6 @@ jobs:
           find . -maxdepth 5 -type f -name "__init__.py" -print
 
       - name: Run automated tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/researchmate-v2
         run: python researchmate-v2/tests/test_app.py -v
