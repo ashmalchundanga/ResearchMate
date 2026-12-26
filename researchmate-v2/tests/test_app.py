@@ -4,11 +4,16 @@ import sys
 from pathlib import Path
 
 import fitz
+from fastapi.testclient import TestClient
 
 # Add the application directory to Python's import path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+APP_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP_DIR))
+
+import app as app_module
 
 from app import (
+    app,
     tokenize,
     chunks_for_pages,
     retrieve_pages,
@@ -17,6 +22,40 @@ from app import (
 
 
 class TestResearchMate(unittest.TestCase):
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_path = Path(self.temp_dir.name)
+
+        # Isolate database and uploads for every test
+        app_module.DB_PATH = self.temp_path / "test.db"
+        app_module.UPLOADS = self.temp_path / "uploads"
+        app_module.UPLOADS.mkdir()
+
+        app_module.init_db()
+
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def create_pdf(self, filename="test.pdf"):
+        pdf_path = self.temp_path / filename
+
+        doc = fitz.open()
+        page = doc.new_page()
+
+        text = (
+            "Scientific research examines inflammation, "
+            "immune responses, macrophage activation, "
+            "and cytokine production. "
+        ) * 5
+
+        page.insert_text((50, 100), text)
+        doc.save(pdf_path)
+        doc.close()
+
+        return pdf_path
 
     def test_tokenize(self):
         result = tokenize(
@@ -28,15 +67,13 @@ class TestResearchMate(unittest.TestCase):
         self.assertIn("cells", result)
 
     def test_chunks_for_pages(self):
-        pages = [
-            {
-                "page": 1,
-                "text": (
-                    "Scientific research studies inflammation "
-                    "and immune responses. "
-                ) * 40
-            }
-        ]
+        pages = [{
+            "page": 1,
+            "text": (
+                "Scientific research studies inflammation "
+                "and immune responses. "
+            ) * 40
+        }]
 
         chunks = chunks_for_pages(
             pages,
@@ -76,48 +113,146 @@ class TestResearchMate(unittest.TestCase):
         self.assertEqual(results[0]["page"], 1)
 
     def test_extract_pdf(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
+        pdf_path = self.create_pdf()
 
-            pdf_path = Path(temp_dir) / "test.pdf"
+        page_count, pages = extract_pdf(pdf_path)
 
-            doc = fitz.open()
-            page = doc.new_page()
-
-            text = (
-                "Scientific research examines inflammation, "
-                "immune responses, macrophage activation, "
-                "and cytokine production. "
-            ) * 5
-
-            page.insert_text(
-                (50, 100),
-                text
-            )
-
-            doc.save(pdf_path)
-            doc.close()
-
-            page_count, pages = extract_pdf(pdf_path)
-
-            self.assertEqual(page_count, 1)
-            self.assertGreater(len(pages), 0)
-            self.assertIn(
-                "inflammation",
-                pages[0]["text"].lower()
-            )
+        self.assertEqual(page_count, 1)
+        self.assertGreater(len(pages), 0)
+        self.assertIn(
+            "inflammation",
+            pages[0]["text"].lower()
+        )
 
     def test_empty_pdf_rejected(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
+        pdf_path = self.temp_path / "empty.pdf"
 
-            pdf_path = Path(temp_dir) / "empty.pdf"
+        doc = fitz.open()
+        doc.new_page()
+        doc.save(pdf_path)
+        doc.close()
 
-            doc = fitz.open()
-            doc.new_page()
-            doc.save(pdf_path)
-            doc.close()
+        with self.assertRaises(ValueError):
+            extract_pdf(pdf_path)
 
-            with self.assertRaises(ValueError):
-                extract_pdf(pdf_path)
+    def test_health_endpoint(self):
+        response = self.client.get("/api/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ok")
+
+    def test_upload_pdf(self):
+        pdf_path = self.create_pdf()
+
+        with open(pdf_path, "rb") as pdf:
+            response = self.client.post(
+                "/api/papers/upload",
+                files={
+                    "file": (
+                        "research.pdf",
+                        pdf,
+                        "application/pdf"
+                    )
+                }
+            )
+
+        self.assertEqual(response.status_code, 200)
+
+        data = response.json()
+
+        self.assertIn("id", data)
+        self.assertEqual(data["page_count"], 1)
+
+    def test_reject_non_pdf_upload(self):
+        response = self.client.post(
+            "/api/papers/upload",
+            files={
+                "file": (
+                    "document.txt",
+                    b"This is not a PDF",
+                    "text/plain"
+                )
+            }
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_list_uploaded_papers(self):
+        pdf_path = self.create_pdf()
+
+        with open(pdf_path, "rb") as pdf:
+            self.client.post(
+                "/api/papers/upload",
+                files={
+                    "file": (
+                        "research.pdf",
+                        pdf,
+                        "application/pdf"
+                    )
+                }
+            )
+
+        response = self.client.get("/api/papers")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)
+
+    def test_delete_paper(self):
+        pdf_path = self.create_pdf()
+
+        with open(pdf_path, "rb") as pdf:
+            upload_response = self.client.post(
+                "/api/papers/upload",
+                files={
+                    "file": (
+                        "research.pdf",
+                        pdf,
+                        "application/pdf"
+                    )
+                }
+            )
+
+        paper_id = upload_response.json()["id"]
+
+        response = self.client.delete(
+            f"/api/papers/{paper_id}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["deleted"])
+
+        papers = self.client.get("/api/papers")
+
+        self.assertEqual(len(papers.json()), 0)
+
+    def test_ask_without_relevant_evidence(self):
+        pdf_path = self.create_pdf()
+
+        with open(pdf_path, "rb") as pdf:
+            upload_response = self.client.post(
+                "/api/papers/upload",
+                files={
+                    "file": (
+                        "research.pdf",
+                        pdf,
+                        "application/pdf"
+                    )
+                }
+            )
+
+        paper_id = upload_response.json()["id"]
+
+        response = self.client.post(
+            "/api/ask",
+            json={
+                "paper_ids": [paper_id],
+                "question": "What causes black holes?"
+            }
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["mode"], "retrieval")
+        self.assertEqual(response.json()["sources"], [])
 
 
 if __name__ == "__main__":
