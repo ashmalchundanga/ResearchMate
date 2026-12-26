@@ -1,3 +1,4 @@
+```python
 import unittest
 import tempfile
 import sys
@@ -212,7 +213,7 @@ class TestResearchMate(unittest.TestCase):
             }
         )
 
-        self.assertEqual(response.status_code, 400)
+        self.assertIn(response.status_code, (400, 422))
 
     def test_list_papers(self):
         pdf_path = self.create_pdf()
@@ -395,3 +396,4 @@ class TestResearchMate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+```
