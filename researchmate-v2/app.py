@@ -378,7 +378,32 @@ async def call_llm(
 
         response.raise_for_status()
 
-        return response.json()["choices"][0]["message"]["content"]
+        # Validate the provider response before using it.
+
+        try:
+            data = response.json()
+
+            choices = data.get("choices")
+
+            if not isinstance(choices, list) or not choices:
+                return None
+
+            message = choices[0].get("message", {})
+
+            if not isinstance(message, dict):
+                return None
+
+            content = message.get("content")
+
+            if not isinstance(content, str):
+                return None
+
+            content = content.strip()
+
+            return content if content else None
+
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
 
 
 # ==========================================
@@ -470,9 +495,6 @@ async def upload_pdf(file: UploadFile = File(...)):
             "Upload a PDF file."
         )
 
-    # Read the file in chunks instead of loading
-    # an unlimited upload into memory.
-
     chunks = []
     total_size = 0
 
@@ -500,9 +522,6 @@ async def upload_pdf(file: UploadFile = File(...)):
 
     content = b"".join(chunks)
 
-    # Validate that the file has a PDF header.
-    # PDF headers may occur within the first 1024 bytes.
-
     if b"%PDF-" not in content[:1024]:
 
         raise HTTPException(
@@ -523,8 +542,6 @@ async def upload_pdf(file: UploadFile = File(...)):
     path.write_bytes(content)
 
     try:
-
-        # PyMuPDF validates that the PDF can actually be opened.
 
         page_count, pages = extract_pdf(path)
 
@@ -719,11 +736,11 @@ async def ask(body: AskBody):
             evidence
         )
 
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
 
         raise HTTPException(
             502,
-            f"AI provider request failed: {str(exc)[:250]}"
+            "The AI provider request failed. Please try again later."
         )
 
     mode = "ai" if answer else "retrieval"
@@ -781,14 +798,23 @@ async def summarize(paper_id: str):
             "Could not find enough readable text to summarize."
         )
 
-    answer = await call_llm(
+    try:
 
-        "Create a structured summary with headings: "
-        "Research question, Methods, Key findings, Limitations. "
-        "Cite page numbers.",
+        answer = await call_llm(
 
-        evidence
-    )
+            "Create a structured summary with headings: "
+            "Research question, Methods, Key findings, Limitations. "
+            "Cite page numbers.",
+
+            evidence
+        )
+
+    except httpx.HTTPError:
+
+        raise HTTPException(
+            502,
+            "The AI provider request failed. Please try again later."
+        )
 
     if not answer:
 
@@ -804,11 +830,11 @@ async def summarize(paper_id: str):
 
     return {
         "summary": answer,
-        "mode": (
-            "ai"
-            if os.getenv("OPENAI_API_KEY", "").strip()
-            else "retrieval"
-        )
+        "mode": "ai" if answer and os.getenv(
+            "OPENAI_API_KEY", ""
+        ).strip() and not answer.startswith(
+            "AI-generated synthesis is not configured."
+        ) else "retrieval"
     }
 
 
@@ -844,6 +870,15 @@ class CollectionBody(BaseModel):
 @app.post("/api/collections")
 def create_collection(body: CollectionBody):
 
+    name = body.name.strip()
+
+    if len(name) < 2:
+
+        raise HTTPException(
+            422,
+            "Collection name must contain at least 2 non-space characters."
+        )
+
     collection_id = str(uuid.uuid4())
 
     try:
@@ -862,7 +897,7 @@ def create_collection(body: CollectionBody):
 
                 (
                     collection_id,
-                    body.name.strip(),
+                    name,
                     datetime.now(timezone.utc).isoformat()
                 )
             )
@@ -876,7 +911,7 @@ def create_collection(body: CollectionBody):
 
     return {
         "id": collection_id,
-        "name": body.name.strip()
+        "name": name
     }
 
 
@@ -931,6 +966,18 @@ def add_to_collection(
 def collection_papers(collection_id: str):
 
     with db() as conn:
+
+        exists = conn.execute(
+            "SELECT id FROM collections WHERE id=?",
+            (collection_id,)
+        ).fetchone()
+
+        if not exists:
+
+            raise HTTPException(
+                404,
+                "Collection not found"
+            )
 
         rows = conn.execute(
             """
