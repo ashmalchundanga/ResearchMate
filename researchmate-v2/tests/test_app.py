@@ -1,4 +1,3 @@
-```python
 import unittest
 import tempfile
 import sys
@@ -396,4 +395,3 @@ class TestResearchMate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-```
