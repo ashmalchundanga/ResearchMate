@@ -4,7 +4,9 @@ import os
 import re
 import sqlite3
 import uuid
+import math
 
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -179,16 +181,33 @@ can could may might should would have has had do does did using used use based a
 """.split())
 
 
-def tokenize(text: str) -> set[str]:
+def tokenize_terms(text: str) -> list[str]:
+    """
+    Return individual terms while preserving their frequency.
 
-    return {
-        w
-        for w in re.findall(
+    Unlike the original tokenize() function, this function
+    does not remove duplicate terms.
+
+    BM25 needs term frequency to calculate relevance.
+    """
+
+    return [
+        word
+        for word in re.findall(
             r"[a-z0-9][a-z0-9-]{2,}",
             text.lower()
         )
-        if w not in STOPWORDS
-    }
+        if word not in STOPWORDS
+    ]
+
+
+def tokenize(text: str) -> set[str]:
+    """
+    Preserve the original tokenizer interface for compatibility
+    with existing application code and tests.
+    """
+
+    return set(tokenize_terms(text))
 
 
 def chunks_for_pages(
@@ -242,32 +261,148 @@ def chunks_for_pages(
     return chunks
 
 
+# ==========================================
+# BM25 RETRIEVAL
+# ==========================================
+
+def bm25_score(
+    query_terms: list[str],
+    document_terms: list[str],
+    document_frequency: Counter,
+    total_documents: int,
+    average_document_length: float,
+    k1: float = 1.5,
+    b: float = 0.75
+) -> float:
+    """
+    Calculate the BM25 relevance score of one document.
+
+    k1 controls term-frequency saturation.
+    b controls document-length normalization.
+    """
+
+    if not query_terms or not document_terms or total_documents == 0:
+        return 0.0
+
+    term_frequency = Counter(document_terms)
+    query_frequency = Counter(query_terms)
+
+    document_length = len(document_terms)
+
+    score = 0.0
+
+    for term, query_count in query_frequency.items():
+
+        tf = term_frequency.get(term, 0)
+
+        if tf == 0:
+            continue
+
+        df = document_frequency.get(term, 0)
+
+        idf = math.log(
+            1 + (
+                total_documents - df + 0.5
+            ) / (
+                df + 0.5
+            )
+        )
+
+        denominator = tf + k1 * (
+            1 - b + b * (
+                document_length / max(
+                    average_document_length,
+                    1.0
+                )
+            )
+        )
+
+        term_score = idf * (
+            tf * (k1 + 1)
+        ) / denominator
+
+        score += term_score * query_count
+
+    return score
+
+
 def retrieve_pages(
     pages: list[dict],
     question: str,
     limit: int = 7
 ):
+    """
+    Retrieve relevant PDF passages using BM25.
 
-    q = tokenize(question)
+    Steps:
+    1. Tokenize the question.
+    2. Split PDF pages into chunks.
+    3. Calculate term frequencies.
+    4. Calculate document frequencies.
+    5. Calculate BM25 scores.
+    6. Return the highest-ranking passages.
+    """
 
-    if not q:
+    query_terms = tokenize_terms(question)
+
+    if not query_terms:
         return []
+
+    chunks = chunks_for_pages(pages)
+
+    if not chunks:
+        return []
+
+    documents = []
+
+    for chunk in chunks:
+
+        terms = tokenize_terms(chunk["text"])
+
+        if terms:
+            documents.append({
+                "chunk": chunk,
+                "terms": terms
+            })
+
+    if not documents:
+        return []
+
+    total_documents = len(documents)
+
+    document_frequency = Counter()
+
+    for document in documents:
+
+        unique_terms = set(document["terms"])
+
+        document_frequency.update(unique_terms)
+
+    average_document_length = (
+        sum(
+            len(document["terms"])
+            for document in documents
+        ) / total_documents
+    )
 
     ranked = []
 
-    for chunk in chunks_for_pages(pages):
+    for document in documents:
 
-        words = tokenize(chunk["text"])
-        overlap = len(q & words)
+        score = bm25_score(
+            query_terms=query_terms,
+            document_terms=document["terms"],
+            document_frequency=document_frequency,
+            total_documents=total_documents,
+            average_document_length=average_document_length
+        )
 
-        if overlap:
+        if score > 0:
 
-            score = overlap / (
-                len(q) ** 0.5 *
-                max(1, len(words)) ** 0.25
-            )
-
-            ranked.append((score, chunk))
+            ranked.append((
+                score,
+                document["chunk"]
+            ))
 
     ranked.sort(
         key=lambda item: item[0],
@@ -378,9 +513,8 @@ async def call_llm(
 
         response.raise_for_status()
 
-        # Validate the provider response before using it.
-
         try:
+
             data = response.json()
 
             choices = data.get("choices")
