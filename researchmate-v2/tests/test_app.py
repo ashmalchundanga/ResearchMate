@@ -1,14 +1,13 @@
 import unittest
 import tempfile
 import sys
-import os
 from pathlib import Path
 
 import fitz
 from fastapi.testclient import TestClient
 
 
-# Add the researchmate-v2 application directory to Python's import path
+# Add application directory to Python path
 APP_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP_DIR))
 
@@ -26,7 +25,6 @@ from app import (
 class TestResearchMate(unittest.TestCase):
 
     def setUp(self):
-        # Create a temporary database and uploads directory for each test
         self.temp_dir = tempfile.TemporaryDirectory()
         self.test_path = Path(self.temp_dir.name)
 
@@ -42,7 +40,6 @@ class TestResearchMate(unittest.TestCase):
         self.client = TestClient(app)
 
     def tearDown(self):
-        # Restore original application paths
         self.client.close()
 
         app_module.DB_PATH = self.original_db_path
@@ -51,7 +48,7 @@ class TestResearchMate(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def create_pdf(self):
-        """Create a temporary PDF containing readable research text."""
+        """Create a temporary PDF for testing."""
 
         pdf_path = self.test_path / "research.pdf"
 
@@ -71,9 +68,9 @@ class TestResearchMate(unittest.TestCase):
 
         return pdf_path
 
-    # --------------------------------------------------
+    # ==========================================
     # UNIT TESTS
-    # --------------------------------------------------
+    # ==========================================
 
     def test_tokenize(self):
         result = tokenize(
@@ -139,6 +136,7 @@ class TestResearchMate(unittest.TestCase):
 
         self.assertEqual(page_count, 1)
         self.assertGreater(len(pages), 0)
+
         self.assertIn(
             "inflammation",
             pages[0]["text"].lower()
@@ -155,9 +153,9 @@ class TestResearchMate(unittest.TestCase):
         with self.assertRaises(ValueError):
             extract_pdf(pdf_path)
 
-    # --------------------------------------------------
+    # ==========================================
     # API TESTS
-    # --------------------------------------------------
+    # ==========================================
 
     def test_health_endpoint(self):
         response = self.client.get("/api/health")
@@ -196,6 +194,20 @@ class TestResearchMate(unittest.TestCase):
                     "document.txt",
                     b"This is not a PDF",
                     "text/plain"
+                )
+            }
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_reject_fake_pdf(self):
+        response = self.client.post(
+            "/api/papers/upload",
+            files={
+                "file": (
+                    "fake.pdf",
+                    b"This is not a real PDF file.",
+                    "application/pdf"
                 )
             }
         )
@@ -286,9 +298,9 @@ class TestResearchMate(unittest.TestCase):
         self.assertEqual(data["mode"], "retrieval")
         self.assertEqual(data["sources"], [])
 
-    # --------------------------------------------------
+    # ==========================================
     # COLLECTION TESTS
-    # --------------------------------------------------
+    # ==========================================
 
     def test_create_collection(self):
         response = self.client.post(
@@ -332,7 +344,6 @@ class TestResearchMate(unittest.TestCase):
         self.assertTrue(response.json()["added"])
 
     def test_delete_paper_removes_collection_association(self):
-        # Create and upload a PDF
         pdf_path = self.create_pdf()
 
         with open(pdf_path, "rb") as pdf:
@@ -351,7 +362,6 @@ class TestResearchMate(unittest.TestCase):
 
         paper_id = upload_response.json()["id"]
 
-        # Create a collection
         collection_response = self.client.post(
             "/api/collections",
             json={"name": "Test Collection"}
@@ -361,7 +371,6 @@ class TestResearchMate(unittest.TestCase):
 
         collection_id = collection_response.json()["id"]
 
-        # Add the paper to the collection
         add_response = self.client.post(
             f"/api/collections/{collection_id}/papers",
             json={"paper_id": paper_id}
@@ -369,14 +378,12 @@ class TestResearchMate(unittest.TestCase):
 
         self.assertEqual(add_response.status_code, 200)
 
-        # Delete the paper
         delete_response = self.client.delete(
             f"/api/papers/{paper_id}"
         )
 
         self.assertEqual(delete_response.status_code, 200)
 
-        # Verify that the association was automatically deleted
         with app_module.db() as conn:
             association = conn.execute(
                 "SELECT * FROM paper_collections WHERE paper_id=?",
