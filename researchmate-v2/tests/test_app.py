@@ -15,9 +15,11 @@ import app as app_module
 from app import (
     app,
     tokenize,
+    tokenize_terms,
     chunks_for_pages,
     retrieve_pages,
     extract_pdf,
+    bm25_score,
 )
 
 
@@ -68,6 +70,18 @@ class TestResearchMate(unittest.TestCase):
         self.assertIn("immune", result)
         self.assertIn("cells", result)
 
+    def test_tokenize_terms_preserves_frequency(self):
+        result = tokenize_terms(
+            "Inflammation inflammation immune"
+        )
+
+        self.assertEqual(
+            result.count("inflammation"),
+            2
+        )
+
+        self.assertIn("immune", result)
+
     def test_chunks_for_pages(self):
         pages = [{
             "page": 1,
@@ -113,6 +127,146 @@ class TestResearchMate(unittest.TestCase):
 
         self.assertGreater(len(results), 0)
         self.assertEqual(results[0]["page"], 1)
+
+    def test_bm25_score_is_positive(self):
+
+        score = bm25_score(
+            query_terms=[
+                "inflammation",
+                "macrophages"
+            ],
+            document_terms=[
+                "inflammation",
+                "inflammation",
+                "macrophages",
+                "immune",
+                "cells"
+            ],
+            document_frequency={
+                "inflammation": 1,
+                "macrophages": 1
+            },
+            total_documents=3,
+            average_document_length=5
+        )
+
+        self.assertGreater(score, 0)
+
+    def test_bm25_ranks_relevant_passage_first(self):
+
+        pages = [
+            {
+                "page": 1,
+                "text": (
+                    "Mitochondrial oxidative phosphorylation "
+                    "produces ATP through electron transport "
+                    "and proton gradients. "
+                ) * 10
+            },
+            {
+                "page": 2,
+                "text": (
+                    "Photosynthesis involves chlorophyll, "
+                    "light absorption and carbon fixation "
+                    "during plant growth. "
+                ) * 10
+            },
+            {
+                "page": 3,
+                "text": (
+                    "Protein purification uses chromatography "
+                    "to separate proteins from biological "
+                    "samples. "
+                ) * 10
+            }
+        ]
+
+        results = retrieve_pages(
+            pages,
+            "mitochondrial oxidative phosphorylation ATP synthesis"
+        )
+
+        self.assertGreater(len(results), 0)
+
+        self.assertEqual(
+            results[0]["page"],
+            1
+        )
+
+        self.assertGreater(
+            results[0]["score"],
+            0
+        )
+
+    def test_bm25_empty_and_stopword_queries(self):
+
+        pages = [{
+            "page": 1,
+            "text": (
+                "Inflammation activates macrophages and "
+                "increases cytokine production. "
+            ) * 10
+        }]
+
+        empty_results = retrieve_pages(
+            pages,
+            ""
+        )
+
+        stopword_results = retrieve_pages(
+            pages,
+            "the and or is"
+        )
+
+        self.assertEqual(empty_results, [])
+        self.assertEqual(stopword_results, [])
+
+    def test_bm25_result_limit_and_order(self):
+
+        pages = [
+            {
+                "page": 1,
+                "text": (
+                    "Inflammation activates macrophages "
+                    "and increases cytokine production. "
+                ) * 10
+            },
+            {
+                "page": 2,
+                "text": (
+                    "Inflammation causes cytokine release "
+                    "during immune responses. "
+                ) * 10
+            },
+            {
+                "page": 3,
+                "text": (
+                    "Photosynthesis converts sunlight "
+                    "into chemical energy in plants. "
+                ) * 10
+            }
+        ]
+
+        results = retrieve_pages(
+            pages,
+            "inflammation macrophages cytokine",
+            limit=2
+        )
+
+        self.assertLessEqual(
+            len(results),
+            2
+        )
+
+        scores = [
+            result["score"]
+            for result in results
+        ]
+
+        self.assertEqual(
+            scores,
+            sorted(scores, reverse=True)
+        )
 
     def test_extract_pdf(self):
         pdf_path = self.create_pdf()
